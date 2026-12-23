@@ -49,13 +49,25 @@ def tmdb_id(title):
     return sum(map(ord, title))
 
 
+def film_slug(title):
+    return "-".join("".join(c if c.isalnum() else " " for c in title.lower()).split())
+
+
+def film_page(published=None):
+    """The user's Letterboxd page for a film they watched, as far as the transform reads it."""
+    script = '<script type="application/ld+json">{"datePublished":"%s","@type":"Review"}</script>' % published
+    return "<html><title>Watched by someone</title>%s</html>" % (script if published else "")
+
+
 class FakeWeb:
     """Stands in for transform.http_get: cinema.de from the fixture, Letterboxd from RATINGS."""
 
-    def __init__(self, cinema_status=200, letterboxd_up=True, watched_rss=None):
+    def __init__(self, cinema_status=200, letterboxd_up=True, watched_rss=None, watched_pages=None, pages_status=None):
         self.cinema_status = cinema_status
         self.letterboxd_up = letterboxd_up
         self.watched_rss = watched_rss
+        self.watched_pages = watched_pages or {}  # {title: page of a film the user watched}, others 404
+        self.pages_status = pages_status  # e.g. 403 when Letterboxd's bot check answers
         self.calls = []
 
     def __call__(self, url, params=None):
@@ -68,14 +80,23 @@ class FakeWeb:
             title = params["input"]
             film = {"name": title, "releaseYear": 2026, "rating": RATINGS.get(title, 2.5),
                     "poster": {"sizes": [{"url": "https://posters.test/%d.jpg" % tmdb_id(title)}]},
-                    "links": [{"type": "tmdb", "id": str(tmdb_id(title))}]}
+                    "links": [{"type": "letterboxd", "url": "https://letterboxd.com/film/%s/" % film_slug(title)},
+                              {"type": "tmdb", "id": str(tmdb_id(title))}]}
             return FakeResponse(payload={"items": [{"score": 1.0, "film": film}]})
         if url.endswith("/rss/"):
             return FakeResponse(content=self.watched_rss or rss())
+        if url.startswith("https://letterboxd.com/someone/film/"):
+            if self.pages_status:
+                return FakeResponse(self.pages_status, "<title>Just a moment...</title>")
+            pages = {"https://letterboxd.com/someone/film/%s/" % film_slug(t): page for t, page in self.watched_pages.items()}
+            return FakeResponse(200, pages[url]) if url in pages else FakeResponse(404, "Not Found")
         raise AssertionError("unexpected request to %s" % url)
 
     def searches(self):
         return [params["input"] for url, params in self.calls if url == transform.LETTERBOXD_SEARCH_URL]
+
+    def pages(self):
+        return [url for url, _ in self.calls if "/film/" in url]
 
 
 def run_plugin(web, fields=None, state=None, previous=None, now=FIXTURE_DAY):
@@ -225,6 +246,35 @@ class LetterboxdTest(unittest.TestCase):
         self.assertEqual(transform.parse_recent_watches(feed, date(2026, 10, 19), 180), {101})
 
 
+    def test_extract_slug(self):
+        film = {"link": "https://letterboxd.com/film/other/",
+                "links": [{"type": "letterboxd", "url": "https://letterboxd.com/film/wild-horse-nine/"}]}
+        self.assertEqual(transform.extract_slug(film), "wild-horse-nine")
+        self.assertEqual(transform.extract_slug({"link": "https://letterboxd.com/film/civil-war-2024/"}), "civil-war-2024")
+        self.assertIsNone(transform.extract_slug({"links": [{"type": "tmdb", "id": "1"}]}))
+
+    def test_fetch_watched_on(self):
+        def answer(status, text):
+            return mock.patch.object(transform, "http_get", lambda url, params=None: FakeResponse(status, text))
+
+        with answer(200, film_page("2026-11-13")):
+            self.assertEqual(transform.fetch_watched_on("Someone", "wild-horse-nine"), date(2026, 11, 13).toordinal())
+        with answer(200, film_page()):  # marked as watched without a diary entry
+            self.assertEqual(transform.fetch_watched_on("someone", "wild-horse-nine"), 0)
+        with answer(404, "Not Found"):
+            self.assertIsNone(transform.fetch_watched_on("someone", "wild-horse-nine"))
+        with answer(403, "Just a moment..."), self.assertRaises(requests.HTTPError):
+            transform.fetch_watched_on("someone", "wild-horse-nine")
+
+    def test_watched_recently(self):
+        today = date(2026, 12, 23).toordinal()
+        self.assertTrue(transform.watched_recently([today - 40, today], today, 180))
+        self.assertFalse(transform.watched_recently([today - 400, today], today, 180))
+        self.assertTrue(transform.watched_recently([0, today], today, 180))
+        self.assertFalse(transform.watched_recently([None, today], today, 180))
+        self.assertFalse(transform.watched_recently(None, today, 180))
+
+
 class ParallelTest(unittest.TestCase):
     def test_returns_at_the_deadline_without_waiting_for_slow_or_failing_calls(self):
         def call(item):
@@ -263,10 +313,13 @@ class RankAndStateTest(unittest.TestCase):
         cache = {"Film %03d" % i: [i / 30, 1000 + i, poster, 739900] for i in range(120)}
         cache["Gone"] = [5.0, 1, poster, 739900]
         programme = set(cache) - {"Gone"}
-        state = transform.build_state(cache, programme, top={"Film 000"})
+        watch = {"Film 000": [None, 739900], "Film 001": [0, 739900], "Film 119": [739800, 739900], "Gone": [0, 1]}
+        state = transform.build_state(cache, programme, top={"Film 000"}, watch=watch, username="Someone")
         size = len(json.dumps(state, separators=(",", ":")))
         self.assertLessEqual(size, transform.STATE_LIMIT_BYTES)
         self.assertNotIn("Gone", state["films"])
+        self.assertEqual(state["user"], "someone")
+        self.assertEqual(set(state["watched"]), {"Film 000", "Film 001", "Film 119"})  # films in the programme
         self.assertEqual(state["films"]["Film 000"][2], poster)  # the top keeps its poster
         self.assertIn("Film 119", state["films"])  # the best-rated films stay cached
         self.assertEqual(cache["Film 001"][2], poster)  # the input cache isn't modified
@@ -305,6 +358,56 @@ class RunTest(unittest.TestCase):
         # Installs from before the switch existed: a username alone still hides watched films
         result = run_plugin(FakeWeb(watched_rss=feed), {"letterboxd_username": "someone"})
         self.assertNotIn("Sinn und Sinnlichkeit", [m["title"] for m in result["movies"]])
+
+    def test_hides_films_whose_letterboxd_page_says_watched(self):
+        # Logged in the diary before the feed's last 10 entries, or marked as watched without a date
+        web = FakeWeb(watched_pages={"Sinn und Sinnlichkeit": film_page("2026-09-01"), "Digger": film_page()})
+        result = run_plugin(web, {"letterboxd_username": "someone"})
+        titles = [m["title"] for m in result["movies"]]
+        self.assertNotIn("Sinn und Sinnlichkeit", titles)
+        self.assertNotIn("Digger", titles)
+        self.assertEqual(len(titles), transform.MAX_MOVIES)
+        self.assertEqual(result["letterboxd"], "feed ok, pages %d ok 0 failed" % len(web.pages()))
+        self.assertIn("https://letterboxd.com/someone/film/sinn-und-sinnlichkeit/", web.pages())
+
+    def test_films_watched_before_the_window_are_shown(self):
+        web = FakeWeb(watched_pages={"Sinn und Sinnlichkeit": film_page("2026-01-01")})
+        result = run_plugin(web, {"letterboxd_username": "someone", "recent_days": "90"})
+        self.assertIn("Sinn und Sinnlichkeit", [m["title"] for m in result["movies"]])
+
+    def test_watch_checks_are_cached_for_the_day(self):
+        pages = {"Sinn und Sinnlichkeit": film_page("2026-09-01")}
+        fields = {"letterboxd_username": "someone"}
+        first = run_plugin(FakeWeb(watched_pages=pages), fields)
+        web = FakeWeb(watched_pages=pages)
+        second = run_plugin(web, fields, state=first["trmnl_state"])
+        self.assertEqual(web.pages(), [])
+        self.assertEqual(second["movies"], first["movies"])
+        self.assertEqual(second["letterboxd"], "feed ok, pages 0 ok 0 failed")
+        # Checked again the next day, and for another user right away
+        web = FakeWeb(watched_pages=pages)
+        run_plugin(web, fields, state=first["trmnl_state"], now=datetime(2026, 10, 20, 11, 0))
+        self.assertTrue(web.pages())
+        web = FakeWeb()
+        result = run_plugin(web, {"letterboxd_username": "someone"}, state={**first["trmnl_state"], "user": "other"})
+        self.assertTrue(web.pages())
+        self.assertIn("Sinn und Sinnlichkeit", [m["title"] for m in result["movies"]])
+
+    def test_blocked_letterboxd_pages_show_the_films(self):
+        web = FakeWeb(pages_status=403)
+        result = run_plugin(web, {"letterboxd_username": "someone"})
+        self.assertEqual(result["error"], "")
+        self.assertEqual(len(result["movies"]), transform.MAX_MOVIES)
+        self.assertEqual(result["letterboxd"], "feed ok, pages 0 ok %d failed" % transform.MAX_MOVIES)
+        self.assertEqual(result["trmnl_state"]["watched"], {})  # failed checks aren't cached
+        self.assertEqual(result["trmnl_state"]["user"], "someone")
+
+    def test_no_watch_checks_when_switched_off(self):
+        web = FakeWeb(watched_pages={"Sinn und Sinnlichkeit": film_page("2026-09-01")})
+        result = run_plugin(web, {"hide_watched": "false", "letterboxd_username": "someone"})
+        self.assertEqual(web.pages(), [])
+        self.assertEqual(result["letterboxd"], "off")
+        self.assertNotIn("user", result["trmnl_state"])
 
     def test_second_run_uses_the_cache(self):
         first = run_plugin(FakeWeb())

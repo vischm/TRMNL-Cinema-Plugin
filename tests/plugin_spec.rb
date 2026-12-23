@@ -11,7 +11,8 @@ RSpec.describe 'Cinema' do
   let(:poster_url) { "data:image/png;base64,#{[File.binread(File.join(__dir__, 'fixtures', 'poster.png'))].pack('m0')}" }
 
   let(:film) do
-    { name: 'Film', releaseYear: 2026, rating: 3.94, links: [{ type: 'tmdb', id: '1' }],
+    { name: 'Film', releaseYear: 2026, rating: 3.94,
+      links: [{ type: 'letterboxd', url: 'https://letterboxd.com/film/film/' }, { type: 'tmdb', id: '1' }],
       poster: { sizes: [{ width: 300, height: 450, url: poster_url }] } }
   end
 
@@ -31,7 +32,8 @@ RSpec.describe 'Cinema' do
     {
       'https://www.cinema.de/kino/kinoprogramm/*' => { body: programme, headers: { 'content-type' => 'text/html; charset=utf-8' } },
       'https://api.letterboxd.com/api/v0/search*' => { json: { items: [{ score: 1, film: }] } },
-      'https://letterboxd.com/*/rss/' => { body: watched, headers: { 'content-type' => 'application/rss+xml' } }
+      'https://letterboxd.com/*/rss/' => { body: watched, headers: { 'content-type' => 'application/rss+xml' } },
+      'https://letterboxd.com/*/film/*' => { status: 404, body: 'Not Found' }
     }
   end
 

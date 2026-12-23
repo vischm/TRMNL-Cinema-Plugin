@@ -4,11 +4,12 @@ TRMNL Cinema: serverless transform.
 TRMNL runs `run(input)` on its own servers on every refresh (Python 3.12 with
 `requests` and the standard library, 5 s and 128 MB per run). It scrapes the
 programme of one city from cinema.de, ranks the films by their Letterboxd rating,
-optionally hides films the user logged on Letterboxd recently, and returns the
-merge variables for the Liquid views.
+optionally hides films the user watched recently according to Letterboxd, and
+returns the merge variables for the Liquid views.
 
 Letterboxd results are cached in TRMNL's Saved State (8 KB per install), so a run
-only looks up films that are new in the programme.
+only looks up films that are new in the programme and checks whether the user
+watched a film once a day.
 """
 import json
 import queue
@@ -25,6 +26,7 @@ import requests
 CINEMA_URL = "https://www.cinema.de/kino/kinoprogramm/{city}"
 LETTERBOXD_SEARCH_URL = "https://api.letterboxd.com/api/v0/search"
 LETTERBOXD_RSS_URL = "https://letterboxd.com/{username}/rss/"
+LETTERBOXD_MEMBER_FILM_URL = "https://letterboxd.com/{username}/film/{slug}/"
 HEADERS = {"User-Agent": "Mozilla/5.0"}
 
 TIME_BUDGET_S = 2.5       # TRMNL stops a run after 5 s, Python's start-up included
@@ -33,9 +35,10 @@ LOOKUP_WORKERS = 10
 MAX_MOVIES = 4             # TRMNL X shows 4, TRMNL OG 3
 POSTER_MIN_WIDTH = 300
 DEFAULT_RECENT_DAYS = 180
+MAX_WATCH_CHECKS = 12     # Letterboxd film pages fetched per run at most
 CACHE_MAX_AGE_DAYS = 3    # ratings of new releases still move, so refresh them now and then
 STATE_LIMIT_BYTES = 7500  # Saved State holds at most 8192 bytes
-STATE_VERSION = 1
+STATE_VERSION = 2         # 2: film entries carry the Letterboxd slug, watch checks are cached
 
 # Recurring events and special screenings that aren't films
 MOVIES_TO_IGNORE = {
@@ -54,6 +57,8 @@ IGNORED_TAG_PARTS = {"Deutsch", "2D", "deutsche Dialoge, englische Songs"}
 TRAILING_TAG_GROUP = re.compile(r"\s*(\([^()]*\)|\b3D)\s*$")
 SHOWTIME = re.compile(r"\d\d:\d\d")
 PAGE_TITLE = re.compile(r"Kinoprogramm für (.+?) - ")
+
+DATE_PUBLISHED = re.compile(r'"datePublished"\s*:\s*"(\d{4}-\d\d-\d\d)')
 
 VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 
@@ -94,7 +99,8 @@ def build_screen(fields, state, now, deadline):
     preferred = cinema_names(fields.get("preferred_cinemas"))
     excluded = cinema_names(fields.get("excluded_cinemas"))
 
-    watched_job = Background(fetch_recent_watches, username, now.date(), recent_days) if username and hide_watched else None
+    check_watched = bool(username and hide_watched)
+    watched_job = Background(fetch_recent_watches, username, now.date(), recent_days) if check_watched else None
 
     day = "today"
     city, films = fetch_programme_by(deadline, slug)
@@ -111,24 +117,34 @@ def build_screen(fields, state, now, deadline):
     stale = [t for t in by_popularity if t not in cache or today - cache[t][3] > CACHE_MAX_AGE_DAYS]
     cache.update(look_up_films(stale, deadline, today))
 
-    try:
-        watched = watched_job.result(deadline) if watched_job else set()
-    except Exception:  # the programme is still worth showing without the Letterboxd diary
-        watched = set()
+    watched, watch, letterboxd_status = set(), {}, "off"
+    if check_watched:
+        try:
+            watched, feed = watched_job.result(deadline), "ok"
+        except Exception:  # the programme is still worth showing without the Letterboxd diary
+            feed = "failed"
     ranked = rank(films, cache, watched)
+    if check_watched:
+        watch = load_watch(state, username)
+        ranked, pages_ok, pages_failed = without_watched_films(
+            ranked, cache, watch, username, today, recent_days, deadline)
+        letterboxd_status = "feed %s, pages %d ok %d failed" % (feed, pages_ok, pages_failed)
     top = ranked[:MAX_MOVIES]
     # Posters of films outside the top are dropped from the cache when it runs full
     missing_posters = [t for t in top if cache.get(t) and cache[t][0] is not None and not cache[t][2]]
     cache.update(look_up_films(missing_posters, deadline, today))
 
     return {
+        # Not shown on screen: tells in TRMNL's logs, which keep only the start of the output,
+        # whether letterboxd.com answers TRMNL's servers
+        "letterboxd": letterboxd_status,
         "city": city,
         "day": day,
         "date": (now.date() + timedelta(days=1 if day == "tomorrow" else 0)).isoformat(),
         "updated_at": now.strftime("%H:%M"),
         "movies": [movie_view(title, films[title], cache.get(title), preferred) for title in top],
         "error": "",
-        "trmnl_state": build_state(cache, set(films), set(top)),
+        "trmnl_state": build_state(cache, set(films), set(top), watch, username if check_watched else None),
     }
 
 
@@ -439,8 +455,8 @@ def screening_count(cinemas):
 def look_up_films(titles, deadline, today):
     """Search Letterboxd for several films in parallel until the deadline.
 
-    Returns {title: [rating, tmdb_id, poster_url, day]} for every lookup that finished;
-    films Letterboxd doesn't know are cached as [None, None, None, day] too.
+    Returns {title: [rating, tmdb_id, poster_url, day, slug]} for every lookup that finished;
+    films Letterboxd doesn't know are cached as [None, None, None, day, None] too.
     """
     return {
         title: [
@@ -448,7 +464,8 @@ def look_up_films(titles, deadline, today):
             film.get("tmdb_id"),
             film.get("poster_url"),
             today,
-        ] if film else [None, None, None, today]
+            film.get("slug"),
+        ] if film else [None, None, None, today, None]
         for title, film in run_parallel(search_letterboxd, titles, deadline).items()
     }
 
@@ -459,7 +476,8 @@ def search_letterboxd(title):
     film = select_search_result(response.json())
     if not film:
         return None
-    return {"rating": film.get("rating"), "tmdb_id": extract_tmdb_id(film), "poster_url": extract_poster_url(film)}
+    return {"rating": film.get("rating"), "tmdb_id": extract_tmdb_id(film), "poster_url": extract_poster_url(film),
+            "slug": extract_slug(film)}
 
 
 def select_search_result(response):
@@ -494,6 +512,16 @@ def extract_tmdb_id(film):
     return None
 
 
+def extract_slug(film):
+    """The film's name in letterboxd.com URLs, e.g. "wild-horse-nine"."""
+    urls = [link.get("url") for link in film.get("links") or [] if link.get("type") == "letterboxd"]
+    for url in urls + [film.get("link")]:
+        match = re.search(r"/film/([^/?#]+)", str(url or ""))
+        if match:
+            return match.group(1)
+    return None
+
+
 def fetch_recent_watches(username, today, days):
     """TMDB ids of the films the user logged on Letterboxd within the last `days` days."""
     response = http_get(LETTERBOXD_RSS_URL.format(username=username))
@@ -517,6 +545,61 @@ def parse_recent_watches(xml, today, days):
     return watched
 
 
+# The feed above holds only the last 10 diary entries, so films the user logged before those, or only
+# marked as watched, are found on the user's page for the film instead: letterboxd.com/<user>/film/<slug>/
+# exists (200) once they watched it and is missing (404) otherwise. Letterboxd's API needs a login for
+# this, and the user's diary and film lists are behind a bot check; the film page isn't.
+
+def fetch_watched_on(username, slug):
+    """Day (ordinal) the user logged the film, 0 if they watched it without a date, None if they didn't."""
+    response = http_get(LETTERBOXD_MEMBER_FILM_URL.format(username=username.lower(), slug=slug))
+    if response.status_code == 404:
+        return None
+    response.raise_for_status()
+    # With several diary entries the page shows one of them, not always the latest; the feed has the
+    # latest date of films logged recently
+    published = DATE_PUBLISHED.search(response.text)
+    return date.fromisoformat(published.group(1)).toordinal() if published else 0
+
+
+def watched_recently(entry, today, days):
+    """Whether a cached watch check [watched_on, checked_day] hides the film."""
+    if not entry or entry[0] is None:
+        return False
+    return entry[0] == 0 or today - entry[0] <= days
+
+
+def without_watched_films(ranked, cache, watch, username, today, days, deadline):
+    """Drop the films the user watched, checking their Letterboxd pages from the best-ranked film down.
+
+    `watch` ({title: [watched_on, checked_day]}) is updated in place. A film that would be shown is
+    checked again once a day; one found watched stays hidden until its date leaves the window.
+    Films that can't be checked stay in. Returns (titles, pages checked, failed checks).
+    """
+    failed = set()
+    checked = 0
+
+    def slug(title):
+        entry = cache.get(title)
+        return entry[4] if entry else None
+
+    while True:
+        visible = [t for t in ranked if not watched_recently(watch.get(t), today, days)]
+        due = [t for t in visible[:MAX_MOVIES]
+               if slug(t) and t not in failed and (watch.get(t) or [None, None])[1] != today]
+        budget = MAX_WATCH_CHECKS - checked - len(failed)
+        if not due or budget <= 0 or time.monotonic() >= deadline:
+            return visible, checked, len(failed)
+        due = due[:budget]
+        results = run_parallel(lambda title: fetch_watched_on(username, slug(title)), due, deadline)
+        for title in due:
+            if title in results:
+                watch[title] = [results[title], today]
+                checked += 1
+            else:
+                failed.add(title)
+
+
 # ---------------------------------------------------------------------------
 # Ranking and output
 # ---------------------------------------------------------------------------
@@ -533,7 +616,7 @@ def rank(films, cache, watched):
 
 def movie_view(title, cinemas, cached, preferred=()):
     """A film for the views: preferred cinemas first, in their order, then the others by next showtime."""
-    rating, _, poster_url, _ = cached or [None, None, None, None]
+    rating, poster_url = (cached[0], cached[2]) if cached else (None, None)
     ordered = sorted(cinemas.items(), key=lambda kv: (preference(kv[0], preferred), kv[1][0]["time"]))
     return {
         "title": title,
@@ -559,23 +642,37 @@ def load_cache(state):
     if state.get("v") != STATE_VERSION:
         return {}
     return {title: entry for title, entry in (state.get("films") or {}).items()
-            if isinstance(entry, list) and len(entry) == 4}
+            if isinstance(entry, list) and len(entry) == 5}
 
 
-def build_state(cache, programme, top):
+def load_watch(state, username):
+    """Cached watch checks {title: [watched_on, checked_day]}, if they were made for this user."""
+    if state.get("v") != STATE_VERSION or state.get("user") != username.lower():
+        return {}
+    return {title: entry for title, entry in (state.get("watched") or {}).items()
+            if isinstance(entry, list) and len(entry) == 2}
+
+
+def build_state(cache, programme, top, watch=None, username=None):
     """Cache of the current programme, trimmed to fit into Saved State."""
     films = {title: list(entry) for title, entry in cache.items() if title in programme}
+    watched = {title: list(entry) for title, entry in (watch or {}).items() if title in programme}
+
+    def state():
+        extra = {"user": username.lower(), "watched": watched} if username else {}
+        return {"v": STATE_VERSION, "films": films, **extra}
 
     def size():
-        return len(json.dumps({"v": STATE_VERSION, "films": films}, separators=(",", ":")))
+        return len(json.dumps(state(), separators=(",", ":")))
 
     if size() > STATE_LIMIT_BYTES:
         for title, entry in films.items():
             if title not in top:
                 entry[2] = None
-    # Still too big: forget the lowest-rated films first, they'd be looked up again next time
+    # Still too big: forget the lowest-rated films first, they'd be looked up and checked again next time
     for title in sorted((t for t in films if t not in top), key=lambda t: films[t][0] or 0):
         if size() <= STATE_LIMIT_BYTES:
             break
         del films[title]
-    return {"v": STATE_VERSION, "films": films}
+        watched.pop(title, None)
+    return state()

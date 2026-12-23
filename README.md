@@ -13,7 +13,7 @@ A plugin for [TRMNL displays](https://trmnl.com/) that shows the highest-rated m
 - The best-rated films of the day, three on TRMNL OG and four on TRMNL X, each with its cinemas and the showtimes still to come. After the last screening of the day, tomorrow's programme is shown.
 - Works for every town and city on cinema.de, which covers Germany only.
 - Version tags such as `OmU`, `OV`, `3D` or `70mm` next to each showtime.
-- Optional: hide films you logged on Letterboxd recently, list your preferred cinemas first, exclude cinemas.
+- Optional: hide films you watched recently according to Letterboxd, list your preferred cinemas first, exclude cinemas.
 - Full, half and quadrant layouts in landscape and portrait, for TRMNL OG and TRMNL X. The title bar shows the date and the city.
 - Runs entirely on TRMNL's servers: there is nothing to host.
 
@@ -26,14 +26,15 @@ A plugin for [TRMNL displays](https://trmnl.com/) that shows the highest-rated m
 | Preferred Cinemas | Optional. Listed first under each film, in this order. Part of the name is enough, e.g. `Schauburg`. |
 | Excluded Cinemas | Optional. Screenings at these cinemas are hidden; a film shown only there drops out. Part of the name is enough. |
 | **Letterboxd** | |
-| Hide Films I've Watched | Hides films you logged in your Letterboxd diary. Switching it on shows the two fields below. |
+| Hide Films I've Watched | Hides films you logged in your Letterboxd diary or marked as watched. Switching it on shows the two fields below. |
 | Letterboxd Username | Your username or profile URL. Required when the switch is on. |
-| Remember Watched Films For | 1 month, 3 months, 6 months (default) or 1 year. Letterboxd's feed covers your last 50 diary entries. |
+| Remember Watched Films For | 1 month, 3 months, 6 months (default) or 1 year after the diary date. Films marked as watched without a date stay hidden. |
 
 ## How It Works
 
 - **Data**: On every refresh (hourly), TRMNL runs [src/transform.py](src/transform.py) as a [serverless transform](https://help.trmnl.com/en/articles/14130649-serverless). It scrapes the configured city's programme from cinema.de.
 - **Ranking**: Each film is looked up on Letterboxd. Ratings are cached in TRMNL's [Saved State](https://help.trmnl.com/en/articles/16777795-saved-state), so a refresh only looks up films that are new in the programme.
+- **Watched films**: Letterboxd's RSS feed holds only your last 10 diary entries, so the transform also opens your page for each of the best-ranked films (`letterboxd.com/<you>/film/<film>/`), which exists only once you watched it. It checks from the top down until enough unwatched films are left, and caches each answer in Saved State for the day. Letterboxd's API needs a login for this, and your diary and film lists sit behind a bot check; these pages don't.
 - **Display**: The Liquid templates in [src/](src/) render the result with the [TRMNL design framework](https://trmnl.com/framework).
 - **Deployment**: Every push to `main` that touches the plugin is linted, tested and pushed to TRMNL by [GitHub Actions](.github/workflows/trmnl.yml) with [trmnlp](https://github.com/usetrmnl/trmnlp).
 
@@ -120,14 +121,14 @@ TRMNL logs every refresh with the transform's duration and the first few hundred
 curl -H "Authorization: Bearer $TRMNL_API_KEY" "https://trmnl.com/api/plugin_settings/<id>/logs?limit=10"
 ```
 
-The output begins with `city_setting`, the city value TRMNL passed in, so a setting that doesn't seem to apply is easy to spot.
+The output begins with `city_setting`, the city value TRMNL passed in, so a setting that doesn't seem to apply is easy to spot. Next comes `letterboxd`, e.g. `feed ok, pages 4 ok 0 failed`: whether the RSS feed and the film pages answered TRMNL's servers (`off` when watched films aren't hidden).
 
 ### Constraints of TRMNL's serverless runtime
 
 - 5 seconds and 128 MB per run. The transform stops looking up films after 2.5 seconds and continues on the next refresh; all network calls run on daemon threads, so none can hold up the end of a run.
 - Only `requests` and the Python standard library are available: HTML is parsed with `html.parser`, RSS with `xml.etree`.
 - There is no time zone database, so German time is computed in `german_now()`.
-- Saved State holds at most 8 KB. `build_state()` trims the rating cache to fit.
+- Saved State holds at most 8 KB. `build_state()` trims the rating cache and the watch checks to fit.
 
 ## Third-Party Assets
 
