@@ -71,6 +71,27 @@ RSpec.describe 'Cinema' do
     expect(screen).to have_no_overlapping_text
   end
 
+  it 'keeps the columns equally wide and hyphenates only words longer than a column' do
+    film = { title: 'Die Muppets Weihnachtsgeschichte', rating: 4.1, poster_url:,
+             cinemas: [{ cinema: 'Kinobar "Prager Frühling"', screenings: [{ time: '17:00', tags: [] }] }] }
+    # "Weihnachtsmann" fits a column on its own, "Weihnachtsgeschichte" only on TRMNL X
+    movies = ['Als der Weihnachtsmann vom Himmel fiel', film[:title], 'Lebewohl, meine Konkubine', 'Wild Horse Nine']
+             .map { film.merge(title: it) }
+    data = { city: 'Leipzig', day: 'today', date: '2026-12-23', today: '2026-12-23', updated_at: '11:48', movies:, error: '' }
+    { 'og_plus' => [film[:title]], 'v2' => [] }.each do |device, hyphenated|
+      screen = trmnl.render(view: 'full', device:, data:, transform: false)
+      widths = screen.evaluate(<<~JS)
+        [...document.querySelectorAll('.movie')].filter((movie) => movie.offsetParent)
+          .map((movie) => [movie, movie.querySelector('.movie__title')].map((el) => el.getBoundingClientRect().width))
+      JS
+      expect(widths.flatten.minmax.reduce(:-).abs).to be < 0.5, "#{device}: card and title widths #{widths}"
+      expect(screen).to have_no_overflow
+      titles = screen.evaluate("[...document.querySelectorAll('.movie__title .hyphenate')].filter((t) => t.offsetParent)" \
+                               '.map((t) => t.getAttribute("data-clamp-original") || t.textContent.trim())')
+      expect(titles).to eq(hyphenated), "#{device}: hyphenated #{titles}"
+    end
+  end
+
   it 'explains an unknown city' do
     screen = trmnl.render(view: 'full', device: 'og_plus', custom_fields: { city: 'Gibtsnicht' },
                           mocks: { 'https://www.cinema.de/*' => { status: 404, body: 'not found' } })

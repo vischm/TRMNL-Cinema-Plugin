@@ -10,6 +10,7 @@
     display: grid;
     min-width: 0;  /* a long cinema name must not widen its column into the gap */
     min-height: 0;
+    grid-template-columns: minmax(0, 1fr);  /* an implicit auto column grows to the longest word of the title */
     grid-template-rows: auto auto minmax(0, 1fr);
     grid-template-areas: "title" "poster" "cinemas";
     gap: calc(10px * var(--ui-scale, 1));
@@ -20,6 +21,20 @@
     height: calc(var(--full-h) * 0.15);
     padding: 0 calc(8px * var(--ui-scale, 1));
     border-radius: calc(10px * var(--ui-scale, 1));
+  }
+
+  /* A word wider than its title box ("Weihnachtsgeschichte" on TRMNL OG) is broken instead of running past
+     the column. The script below hyphenates only those titles: hyphens: auto on every title also split
+     words that would have fit on the next line, since the browser fills each line greedily. */
+  .movie__title .content,
+  .movie-text__title {
+    overflow-wrap: anywhere;
+  }
+
+  .movie__title .content.hyphenate,
+  .movie-text__title.hyphenate {
+    hyphens: auto;
+    hyphenate-limit-chars: 6 3 3;
   }
 
   .movie__poster {
@@ -243,6 +258,40 @@
   }
 </style>
 
+<script>
+  // Titles are German (lang="de"). Hyphenate a title only when one of its words is wider than the title's box.
+  function markLongWords() {
+    let changed = false;
+    document.querySelectorAll('.movie__title .content, .movie-text__title').forEach((title) => {
+      const box = title.parentElement;
+      const boxStyle = getComputedStyle(box);
+      const room = box.clientWidth - parseFloat(boxStyle.paddingLeft) - parseFloat(boxStyle.paddingRight);
+      const probe = document.createElement('span');  // same classes, so the same font
+      probe.className = title.className;
+      probe.classList.remove('hyphenate');
+      probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;hyphens:none;width:auto';
+      box.appendChild(probe);
+      // The framework's clamp keeps the full title in data-clamp-original once it has shortened it
+      const words = (title.getAttribute('data-clamp-original') || title.textContent).trim().split(/\s+/);
+      const tooWide = words.some((word) => { probe.textContent = word; return probe.offsetWidth > room; });
+      probe.remove();
+      if (title.classList.contains('hyphenate') !== tooWide) {
+        title.classList.toggle('hyphenate', tooWide);
+        changed = true;
+      }
+    });
+    return changed;
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    markLongWords();  // the framework clamps the titles two frames later
+    // Measured before the fonts were there: measure again and let the framework clamp again
+    if (document.fonts && document.fonts.status !== 'loaded') {
+      document.fonts.ready.then(() => { if (markLongWords() && window.terminalize) window.terminalize(); });
+    }
+  });
+</script>
+
 {% template poster %}
   <div class="movie__poster">
     {% if movie.poster_url %}
@@ -262,7 +311,7 @@
 {% template movie_card %}
   <div class="movie{% if extra %} movie--lg-only{% endif %}">
     <div class="movie__title flex flex--row flex--center bg--gray-65">
-      <span class="content content--large text--center text-stroke text-stroke--large" data-clamp="2">{{ movie.title }}</span>
+      <span class="content content--large text--center text-stroke text-stroke--large" lang="de" data-clamp="2">{{ movie.title }}</span>
     </div>
     {% render "poster", movie: movie %}
     {% comment %} The overflow engine budgets the list by its parent's height: this wrapper is the space left {% endcomment %}
@@ -288,7 +337,7 @@
 
 {% template movie_text %}
   <div class="movie-text">
-    <span class="title title--small movie-text__title" data-clamp="2">{% if show_rating and movie.rating %}{{ movie.rating }} · {% endif %}{{ movie.title }}</span>
+    <span class="title title--small movie-text__title" lang="de" data-clamp="2">{% if show_rating and movie.rating %}{{ movie.rating }} · {% endif %}{{ movie.title }}</span>
     <div class="movie-text__cinemas">
       <div class="flex flex--col gap--xsmall" data-overflow="true"{% unless no_counter %} data-overflow-counter="true"{% endunless %}>
         {% for cinema in movie.cinemas %}
