@@ -35,7 +35,7 @@ A plugin for [TRMNL displays](https://trmnl.com/) that shows the highest-rated m
 - **Data**: On every refresh (hourly), TRMNL runs [src/transform.py](src/transform.py) as a [serverless transform](https://help.trmnl.com/en/articles/14130649-serverless). It scrapes the configured city's programme from cinema.de.
 - **Ranking**: Each film is looked up on Letterboxd. Ratings are cached in TRMNL's [Saved State](https://help.trmnl.com/en/articles/16777795-saved-state), so a refresh only looks up films that are new in the programme.
 - **Watched films**: Letterboxd's RSS feed holds only your last 10 diary entries, so the transform also opens your page for each of the best-ranked films (`letterboxd.com/<you>/film/<film>/`), which exists only once you watched it. It checks from the top down until enough unwatched films are left, and caches each answer in Saved State for the day. Letterboxd's API needs a login for this, and your diary and film lists sit behind a bot check; these pages don't.
-- **Display**: The Liquid templates in [src/](src/) render the result with the [TRMNL design framework](https://trmnl.com/framework).
+- **Display**: The Liquid templates in [src/](src/) render the result with the [TRMNL design framework](https://trmnl.com/framework). Sizes and the TRMNL X and portrait variants use its utility classes (`lg:`, `portrait:`, `h--[Ncqh]` for a share of the layout's height); [src/shared.liquid](src/shared.liquid) keeps custom CSS only for what the framework has no class for.
 - **Deployment**: Every push to `main` that touches the plugin is linted, tested and pushed to TRMNL by [GitHub Actions](.github/workflows/trmnl.yml) with [trmnlp](https://github.com/usetrmnl/trmnlp).
 
 ## Use It Yourself

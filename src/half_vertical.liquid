@@ -1,9 +1,9 @@
 <div class="layout layout--col layout--stretch">
   {% if movies.size > 0 %}
-    <div class="cinema-grid grid grid--cols-1">
+    <div class="cinema-grid grid h--full grid--cols-1">
       {% for movie in movies limit: 4 %}
         {% if forloop.index > 3 %}{% assign extra = true %}{% else %}{% assign extra = false %}{% endif %}
-        {% render "movie_row", movie: movie, extra: extra %}
+        {% render "movie_row", movie: movie, extra: extra, poster_size: "h--[28cqh] portrait:h--[18cqh] lg:landscape:h--[20cqh] lg:portrait:h--[13cqh]" %}
       {% endfor %}
     </div>
   {% else %}

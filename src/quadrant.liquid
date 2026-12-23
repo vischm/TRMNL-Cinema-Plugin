@@ -1,8 +1,8 @@
 <div class="layout layout--col layout--stretch">
   {% if movies.size > 0 %}
-    <div class="cinema-grid grid grid--cols-1 gap--small">
+    <div class="cinema-grid grid h--full grid--cols-1 gap--small">
       {% for movie in movies limit: 4 %}
-        <div class="quadrant-film{% if forloop.index > 3 %} movie--lg-only{% endif %}">
+        <div class="quadrant-film flex pl--2.5{% if forloop.index > 3 %} movie--lg-only{% endif %}">
           {% comment %} No "and N more": the label is taller than a line and would push out the only line that fits {% endcomment %}
           {% render "movie_text", movie: movie, show_rating: true, no_counter: true %}
         </div>

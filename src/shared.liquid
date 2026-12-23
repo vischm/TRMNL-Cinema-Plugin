@@ -1,7 +1,8 @@
 <style>
-  /* Sizes follow the view and --ui-scale, so the views also fit TRMNL X and portrait screens */
+  /* Sizes, spacing and the TRMNL X / portrait variants come from framework utility classes in the markup
+     (h--[Ncqh] is a share of the .layout's height, lg: is TRMNL X). Only what the framework has no class
+     for lives here. */
   .cinema-grid {
-    height: 100%;
     min-height: 0;
     grid-auto-rows: minmax(0, 1fr);  /* equal rows, so a long cinema list overflows into "and N more" */
   }
@@ -13,14 +14,17 @@
     grid-template-columns: minmax(0, 1fr);  /* an implicit auto column grows to the longest word of the title */
     grid-template-rows: auto auto minmax(0, 1fr);
     grid-template-areas: "title" "poster" "cinemas";
-    gap: calc(10px * var(--ui-scale, 1));
+  }
+
+  /* Portrait: poster on the left, title and cinemas next to it */
+  .screen--portrait .view--full .movie {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: "poster title" "poster cinemas";
   }
 
   .movie__title {
     grid-area: title;
-    height: calc(var(--full-h) * 0.15);
-    padding: 0 calc(8px * var(--ui-scale, 1));
-    border-radius: calc(10px * var(--ui-scale, 1));
   }
 
   /* A word wider than its title box ("Weihnachtsgeschichte" on TRMNL OG) is broken instead of running past
@@ -39,25 +43,18 @@
 
   .movie__poster {
     grid-area: poster;
-    position: relative;
     justify-self: center;
   }
 
   .movie__image {
-    display: block;
-    height: calc(var(--full-h) * 0.28);
-    width: auto;
-    aspect-ratio: 2 / 3;  /* reserves the poster's space before it has loaded */
     object-fit: cover;
-    border-radius: calc(10px * var(--ui-scale, 1));
   }
 
-  .movie__rating {
-    position: absolute;
+  /* The badge sticks out of the poster's corner; the framework has no negative offsets. Our CSS isn't in a
+     cascade layer, so it beats every framework class: hence only the full card, compact ones use right--1 bottom--1 */
+  .movie .movie__rating {
     right: calc(-12px * var(--ui-scale, 1));
     bottom: calc(-4px * var(--ui-scale, 1));
-    padding: calc(8px * var(--ui-scale, 1)) calc(10px * var(--ui-scale, 1));
-    border-radius: calc(10px * var(--ui-scale, 1));
   }
 
   .movie__cinemas {
@@ -68,11 +65,13 @@
 
   /* CSS ellipsis instead of data-clamp: the framework measures the whole item, grey bar included,
      so a clamped name still ran past the edge */
-  .movie__cinemas .content {
+  .movie__cinemas .content,
+  .movie-text__cinemas .content {
     min-width: 0;
   }
 
-  .movie__cinemas .movie__cinema-name {
+  .movie__cinemas .movie__cinema-name,  /* two classes, like the framework's .trmnl .title */
+  .movie-text__line {
     display: block;
     align-self: stretch;  /* .item .content doesn't stretch its children, so the name never overflowed itself */
     white-space: nowrap;
@@ -83,80 +82,11 @@
   .movie__time {
     white-space: nowrap;
     padding: calc(5px * var(--ui-scale, 1));
-    height: calc(27px * var(--ui-scale, 1));
-    border-radius: calc(10px * var(--ui-scale, 1));
   }
 
-  /* Portrait: poster on the left, title and cinemas next to it */
-  .screen--portrait .view--full .movie {
-    grid-template-columns: auto minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-    grid-template-areas: "poster title" "poster cinemas";
-  }
-
-  .screen--portrait .view--full .movie__title {
-    height: auto;
-    padding: calc(6px * var(--ui-scale, 1)) calc(8px * var(--ui-scale, 1));
-  }
-
-  .screen--portrait .view--full .movie__poster {
-    align-self: start;
-    margin-right: calc(14px * var(--ui-scale, 1));
-  }
-
-  .screen--portrait .view--full .movie__image {
-    height: calc(var(--full-h) * 0.22);
-  }
-
-  /* TRMNL X (screen--lg) lays out at 1040 x 780 CSS px: it gets a fourth film and a lower title box,
-     so each column's cinema list gets the rest of the height. Other screens hide the fourth film. */
+  /* TRMNL X shows a fourth film. Not a hidden + lg:grid pair: lg:grid brings its own grid columns. */
   .screen:not(.screen--lg) .movie--lg-only {
     display: none;
-  }
-
-  .screen--lg .view--full .cinema-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  /* Four compact cards side by side leave too little room next to the posters: 2 x 2 instead */
-  .screen--lg .view--half_horizontal .cinema-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .screen--lg.screen--portrait .view--full .cinema-grid,
-  .screen--lg.screen--portrait .view--half_horizontal .cinema-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .screen--lg:not(.screen--portrait) .view--full .movie__title {
-    height: calc(80px * var(--ui-scale, 1));
-  }
-
-  /* The extra height goes to a larger poster; names and showtimes are a size up (lg: classes) */
-  .screen--lg:not(.screen--portrait) .view--full .movie__image {
-    height: calc(var(--full-h) * 0.36);
-  }
-
-  .screen--lg:not(.screen--portrait) .movie__time {
-    height: auto;
-  }
-
-  .screen--lg:not(.screen--portrait) .movie__cinemas .movie__cinema-name {
-    /* title--base is regular weight; keep the names as strong as on OG (4-bit screens weigh fonts by wght) */
-    font-weight: 700;
-    font-variation-settings: "wght" 700;
-  }
-
-  .screen--lg.screen--portrait .view--full .movie__image {
-    height: calc(var(--full-h) * 0.17);
-  }
-
-  .screen--lg:not(.screen--portrait) .view--half_horizontal .movie-row .movie__image {
-    height: calc(140px * var(--ui-scale, 1));
-  }
-
-  .screen--lg .view--half_vertical .movie-row .movie__image {
-    height: calc(140px * var(--ui-scale, 1));
   }
 
   .title_bar__date {
@@ -176,85 +106,23 @@
     white-space: nowrap;
   }
 
-  /* Compact rows of the half views: poster, then the film's text filling the rest of the row */
-  .movie-row {
-    min-height: 0;
-    align-items: stretch;
-  }
-
-  .movie-row .movie__poster {
-    flex-shrink: 0;
-    align-self: center;
-  }
-
-  /* Title plus one line per cinema with all its showtimes; the lines take the height that is left
-     and end in "and N more". The wrapper gives the overflow engine that height as its budget. */
-  .movie-text {
-    display: flex;
-    flex-direction: column;
-    flex: 1 1 0;
+  /* Flex and grid children shrink only to their content's size unless told otherwise: rows and the text
+     next to a compact poster must give the overflow engine the height that is really left */
+  .movie-row,
+  .movie-text,
+  .quadrant-film {
     min-width: 0;
     min-height: 0;
-    gap: calc(4px * var(--ui-scale, 1));
-  }
-
-  .movie-text__title {
-    align-self: stretch;  /* data-clamp measures this width */
   }
 
   .movie-text__cinemas {
-    flex: 1 1 0;
     min-height: 0;
     overflow: hidden;
   }
 
-  .movie-text__cinemas .content {
-    min-width: 0;
-  }
-
-  .movie-text__line {
-    display: block;
-    align-self: stretch;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .movie-text__cinema {
-    font-weight: bold;
-  }
-
-  /* Quadrant: one block per film in equal rows, with a bar like the framework's items */
+  /* Quadrant: a bar like the framework's items */
   .quadrant-film {
-    display: flex;
-    min-height: 0;
-    padding-left: calc(10px * var(--ui-scale, 1));
     border-left: calc(4px * var(--ui-scale, 1)) solid currentColor;
-  }
-
-  /* No room next to the poster in compact rows: keep the rating badge inside it */
-  .movie-row .movie__rating {
-    right: calc(4px * var(--ui-scale, 1));
-    bottom: calc(4px * var(--ui-scale, 1));
-    padding: calc(4px * var(--ui-scale, 1)) calc(6px * var(--ui-scale, 1));
-    border-radius: calc(8px * var(--ui-scale, 1));
-  }
-
-  /* Only --full-h follows the device, so the compact posters scale with --ui-scale like the text */
-  .view--half_horizontal .movie-row .movie__image {
-    height: calc(135px * var(--ui-scale, 1));
-  }
-
-  .screen--portrait .view--half_horizontal .movie-row .movie__image {
-    height: calc(95px * var(--ui-scale, 1));
-  }
-
-  .view--half_vertical .movie-row .movie__image {
-    height: calc(115px * var(--ui-scale, 1));
-  }
-
-  .screen--portrait .view--half_vertical .movie-row .movie__image {
-    height: calc(130px * var(--ui-scale, 1));
   }
 </style>
 
@@ -292,28 +160,32 @@
   });
 </script>
 
+{% comment %}
+  poster_size: the poster's height classes, chosen by the view. compact: the badge sits inside the poster.
+{% endcomment %}
 {% template poster %}
-  <div class="movie__poster">
+  <div class="movie__poster relative{% if compact %} flex-none self--center{% else %} portrait:self--start portrait:mr--3.5{% endif %}">
     {% if movie.poster_url %}
-      <img class="image image-dither movie__image" src="{{ movie.poster_url }}" alt="">
+      <img class="image image-dither movie__image block w--auto aspect--2/3 rounded {{ poster_size }}" src="{{ movie.poster_url }}" alt="">
     {% else %}
-      <svg class="movie__image image-stroke" viewBox="0 0 2 3" xmlns="http://www.w3.org/2000/svg">
+      <svg class="movie__image block w--auto aspect--2/3 {{ poster_size }} image-stroke" viewBox="0 0 2 3" xmlns="http://www.w3.org/2000/svg">
         <rect x="0.05" y="0.05" width="1.9" height="2.9" rx="0.15" fill="none" stroke="currentColor" stroke-width="0.06"/>
         <path d="M0.6 1.2h0.8v0.6h-0.8z M1.4 1.35l0.25-0.15v0.6l-0.25-0.15z" fill="currentColor"/>
       </svg>
     {% endif %}
     {% if movie.rating %}
-      <span class="label label--outline bg--white movie__rating">{{ movie.rating }}</span>
+      <span class="label label--outline bg--white movie__rating absolute{% if compact %} right--1 bottom--1 rounded--[8px] py--1 px--1.5{% else %} rounded py--2 px--2.5{% endif %}">{{ movie.rating }}</span>
     {% endif %}
   </div>
 {% endtemplate %}
 
 {% template movie_card %}
-  <div class="movie{% if extra %} movie--lg-only{% endif %}">
-    <div class="movie__title flex flex--row flex--center bg--gray-65">
+  <div class="movie gap--base{% if extra %} movie--lg-only{% endif %}">
+    {% comment %} TRMNL X landscape: a lower title box leaves the extra height to the poster and the cinemas {% endcomment %}
+    <div class="movie__title flex flex--row flex--center bg--gray-65 rounded px--2 h--[17cqh] portrait:h--auto portrait:py--1.5 lg:landscape:h--20">
       <span class="content content--large text--center text-stroke text-stroke--large" lang="de" data-clamp="2">{{ movie.title }}</span>
     </div>
-    {% render "poster", movie: movie %}
+    {% render "poster", movie: movie, poster_size: "h--[31cqh] portrait:h--[24cqh] lg:landscape:h--[38cqh] lg:portrait:h--[18cqh]" %}
     {% comment %} The overflow engine budgets the list by its parent's height: this wrapper is the space left {% endcomment %}
     <div class="movie__cinemas">
     <div class="flex flex--col gap--small" data-overflow="true" data-overflow-counter="true">
@@ -321,10 +193,11 @@
         <div class="item">
           <div class="meta"></div>
           <div class="content">
-            <span class="title title--small lg:landscape:title--base movie__cinema-name">{{ cinema.cinema }}</span>
+            {% comment %} lg:landscape: names and showtimes a size up; title--base is regular weight, so bold keeps the names as strong as on OG {% endcomment %}
+            <span class="title title--small lg:landscape:title--base lg:landscape:text--bold movie__cinema-name">{{ cinema.cinema }}</span>
             <div class="flex flex--wrap gap--xsmall">
               {% for screening in cinema.screenings %}
-                <span class="label label--outline label--small lg:landscape:label--base movie__time">{{ screening.time }}{% for tag in screening.tags %} {{ tag }}{% endfor %}</span>
+                <span class="label label--outline label--small lg:landscape:label--base rounded h--[27px] lg:landscape:h--auto movie__time">{{ screening.time }}{% for tag in screening.tags %} {{ tag }}{% endfor %}</span>
               {% endfor %}
             </div>
           </div>
@@ -336,15 +209,15 @@
 {% endtemplate %}
 
 {% template movie_text %}
-  <div class="movie-text">
+  <div class="movie-text flex flex--col flex--stretch-x self--stretch grow basis--0 gap--[4px]">
     <span class="title title--small movie-text__title" lang="de" data-clamp="2">{% if show_rating and movie.rating %}{{ movie.rating }} · {% endif %}{{ movie.title }}</span>
-    <div class="movie-text__cinemas">
+    <div class="movie-text__cinemas grow basis--0">
       <div class="flex flex--col gap--xsmall" data-overflow="true"{% unless no_counter %} data-overflow-counter="true"{% endunless %}>
         {% for cinema in movie.cinemas %}
           <div class="item">
             <div class="content">
               {% comment %} Times first: a long cinema name must not push them out of sight {% endcomment %}
-              <span class="description movie-text__line">{% for screening in cinema.screenings %}{{ screening.time }}{% for tag in screening.tags %} {{ tag }}{% endfor %}{% unless forloop.last %}, {% endunless %}{% endfor %} <span class="movie-text__cinema">{{ cinema.cinema }}</span></span>
+              <span class="description movie-text__line">{% for screening in cinema.screenings %}{{ screening.time }}{% for tag in screening.tags %} {{ tag }}{% endfor %}{% unless forloop.last %}, {% endunless %}{% endfor %} <span class="movie-text__cinema text--bold">{{ cinema.cinema }}</span></span>
             </div>
           </div>
         {% endfor %}
@@ -355,7 +228,7 @@
 
 {% template movie_row %}
   <div class="movie-row flex flex--row flex--left{% if extra %} movie--lg-only{% endif %}">
-    {% render "poster", movie: movie %}
+    {% render "poster", movie: movie, poster_size: poster_size, compact: true %}
     {% render "movie_text", movie: movie %}
   </div>
 {% endtemplate %}
