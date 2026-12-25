@@ -35,6 +35,7 @@ LOOKUP_WORKERS = 10
 MAX_MOVIES = 4             # TRMNL X shows 4, TRMNL OG 3
 POSTER_MIN_WIDTH = 300
 DEFAULT_RECENT_DAYS = 180
+ORIGINAL_TAGS = {"OV", "OmeU"}
 MAX_WATCH_CHECKS = 12     # Letterboxd film pages fetched per run at most
 CACHE_MAX_AGE_DAYS = 3    # ratings of new releases still move, so refresh them now and then
 STATE_LIMIT_BYTES = 7500  # Saved State holds at most 8192 bytes
@@ -99,17 +100,24 @@ def build_screen(fields, state, now, deadline):
     preferred = cinema_names(fields.get("preferred_cinemas"))
     excluded = cinema_names(fields.get("excluded_cinemas"))
 
+    original_only = to_bool(fields.get("original_only"))
+
     check_watched = bool(username and hide_watched)
     watched_job = Background(fetch_recent_watches, username, now.date(), recent_days) if check_watched else None
 
     day = "today"
     city, films = fetch_programme_by(deadline, slug)
-    films = only_upcoming(without_cinemas(films, excluded), now.strftime("%H:%M"))
+    films = without_cinemas(films, excluded)
+    if original_only:
+        films = only_original(films)
+    films = only_upcoming(films, now.strftime("%H:%M"))
     if not films:
         # Today's last screening has started: show tomorrow's programme instead
         day = "tomorrow"
         city, films = fetch_programme_by(deadline, slug, now.date() + timedelta(days=1))
         films = without_cinemas(films, excluded)
+        if original_only:
+            films = only_original(films)
 
     cache = load_cache(state)
     today = now.date().toordinal()
@@ -426,6 +434,18 @@ def without_cinemas(films, excluded):
         remaining = {c: s for c, s in cinemas.items() if not any(part in c.lower() for part in excluded)}
         if remaining:
             kept[title] = remaining
+    return kept
+
+
+def only_original(films):
+    """Keep only OV and OmeU screenings, and the films that have one."""
+    kept = {}
+    for title, cinemas in films.items():
+        original = {c: [s for s in screenings if ORIGINAL_TAGS.intersection(s["tags"])]
+                    for c, screenings in cinemas.items()}
+        original = {c: s for c, s in original.items() if s}
+        if original:
+            kept[title] = original
     return kept
 
 

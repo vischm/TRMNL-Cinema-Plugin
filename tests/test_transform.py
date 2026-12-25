@@ -349,6 +349,12 @@ class RunTest(unittest.TestCase):
         result = run_plugin(FakeWeb(), {"excluded_cinemas": "Regina, Passage"})
         self.assertNotIn("Sinn und Sinnlichkeit", [m["title"] for m in result["movies"]])
 
+    def test_original_only_shows_just_ov_and_omeu_screenings(self):
+        result = run_plugin(FakeWeb(), {"original_only": "true"})
+        tags = [s["tags"] for m in result["movies"] for c in m["cinemas"] for s in c["screenings"]]
+        self.assertTrue(tags)
+        self.assertTrue(all(transform.ORIGINAL_TAGS.intersection(t) for t in tags))
+
     def test_watched_films_only_hidden_when_switched_on(self):
         feed = rss(("2026-10-01", "movieId", tmdb_id("Sinn und Sinnlichkeit")))
         web = FakeWeb(watched_rss=feed)

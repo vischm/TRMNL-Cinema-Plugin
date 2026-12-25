@@ -54,6 +54,12 @@ custom_fields:
   placeholder: Sommerkino
   optional: true
   group: Cinemas
+- keyname: original_only
+  field_type: boolean
+  name: Only OV and OmeU
+  description: Shows only screenings in the original version (OV) or with English subtitles (OmeU).
+  default: false
+  optional: true
 - keyname: hide_watched
   field_type: boolean
   name: Hide Films I've Watched
