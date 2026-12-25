@@ -25,6 +25,8 @@ A plugin for [TRMNL displays](https://trmnl.com/) that shows the highest-rated m
 | **Cinemas** | |
 | Preferred Cinemas | Optional. Listed first under each film, in this order. Part of the name is enough, e.g. `Schauburg`. |
 | Excluded Cinemas | Optional. Screenings at these cinemas are hidden; a film shown only there drops out. Part of the name is enough. |
+| **Language** | |
+| Only OV and OmeU | Optional. Shows only original version screenings (OV) and those with English subtitles (OmeU). |
 | **Letterboxd** | |
 | Hide Films I've Watched | Hides films you logged in your Letterboxd diary or marked as watched. Switching it on shows the two fields below. |
 | Letterboxd Username | Your username or profile URL. Required when the switch is on. |
